@@ -42,7 +42,7 @@ async def run_scenario_load(
     gc.disable()
     try:
         if load_spec.user_ramp:
-            return *await run_user_ramp_load(
+            return await run_user_ramp_load(
                 load_spec.user_ramp,
                 user_specs_map,
                 resource_pool,
@@ -50,7 +50,7 @@ async def run_scenario_load(
                 coordinator,
                 scenario_name,
                 record_query_details,
-            ), None
+            )
         elif load_spec.user_search:
             return *await run_user_search_load(
                 load_spec.user_search,

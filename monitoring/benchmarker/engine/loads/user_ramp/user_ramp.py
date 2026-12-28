@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from random import Random
 from typing import Any
 
+from implicitdict import StringBasedDateTime
 from loguru import logger
 
 from monitoring.benchmarker.configurations.loads import UserRampLoad
@@ -24,9 +25,11 @@ from monitoring.benchmarker.engine.loads.step_execution import (
     wind_down_and_cleanup_remaining_users,
 )
 from monitoring.benchmarker.engine.operations import ExecutedOperation, record_operation
+from monitoring.benchmarker.engine.resource_sampler import ResourceSampler
 from monitoring.benchmarker.reports.report import (
     BenchmarkScenarioStepReport,
     CleanupReport,
+    ResourceSample,
     StepTerminationReason,
 )
 from monitoring.uss_qualifier.resources.definitions import ResourceID
@@ -40,7 +43,12 @@ async def run_user_ramp_load(
     coordinator: Coordinator,
     scenario_name: BenchmarkScenarioName,
     record_query_details: bool,
-) -> tuple[list[ExecutedOperation], list[BenchmarkScenarioStepReport], CleanupReport]:
+) -> tuple[
+    list[ExecutedOperation],
+    list[BenchmarkScenarioStepReport],
+    CleanupReport,
+    list[ResourceSample] | None,
+]:
     """Apply a load by driving virtual user workflows and monitoring step criteria."""
     user_types_list = resolve_user_types(ramp, user_specs_map)
     random = Random(ramp.random_seed) if ramp.random_seed else Random()
@@ -53,6 +61,43 @@ async def run_user_ramp_load(
 
     current_load_factor = ramp.initial_users
     progress = StepProgressState()
+
+    samples: list[ResourceSample] = []
+
+    async def take_sample(sampler: ResourceSampler, at_rest: bool) -> None:
+        time = StringBasedDateTime(datetime.now(UTC))
+        completed = sum(op.successful for op in operations)
+        containers = await asyncio.get_running_loop().run_in_executor(
+            executor, sampler.sample, at_rest
+        )
+        samples.append(
+            ResourceSample(
+                time=time,
+                operations=completed,
+                at_rest=at_rest,
+                containers=containers,
+            )
+        )
+
+    async def sample_periodically(sampler: ResourceSampler, period: float) -> None:
+        while not load_stop_event.is_set():
+            try:
+                await asyncio.wait_for(load_stop_event.wait(), period)
+            except TimeoutError:
+                await take_sample(sampler, False)
+
+    sampling = ramp.resource_sampling
+    sampler = None
+    periodic_sampling = None
+    if sampling:
+        period = sampling.period.timedelta.total_seconds()
+        if period <= 0:
+            raise ValueError("Resource sampling period must be positive")
+        sampler = await asyncio.get_running_loop().run_in_executor(
+            executor, ResourceSampler, sampling
+        )
+        await take_sample(sampler, True)
+        periodic_sampling = asyncio.create_task(sample_periodically(sampler, period))
 
     def wrapped_record_op(op: ExecutedOperation) -> None:
         if not op.successful:
@@ -126,6 +171,15 @@ async def run_user_ramp_load(
         periodic_summary_task.cancel()
         if not load_stop_event.is_set():
             load_stop_event.set()
-        cleanup_report = await wind_down_and_cleanup_remaining_users(active_users)
+        try:
+            cleanup_report = await wind_down_and_cleanup_remaining_users(active_users)
+        finally:
+            if periodic_sampling is not None:
+                await asyncio.gather(periodic_sampling, return_exceptions=True)
 
-    return operations, steps, cleanup_report
+    if periodic_sampling is not None:
+        periodic_sampling.result()
+    if sampler is not None:
+        await take_sample(sampler, True)
+
+    return operations, steps, cleanup_report, samples if sampler is not None else None

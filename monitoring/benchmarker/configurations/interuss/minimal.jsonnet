@@ -261,6 +261,12 @@ local short_flights = {
         initial_users: 1,
         additional_users_per_step: 1,
         load_completion_criteria: { completed_steps: 2 },
+        resource_sampling: {
+          compose_project: 'local_infra_1-1',
+          compose_services: ['crdb'],
+          period: '1s',
+          disk_path: '/cockroach/cockroach-data',
+        },
       },
     },
     {

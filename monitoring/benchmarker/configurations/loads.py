@@ -5,6 +5,9 @@ from typing import Optional
 
 from implicitdict import ImplicitDict, StringBasedTimeDelta
 
+from monitoring.benchmarker.configurations.resource_sampling import (
+    ResourceSamplingSpecification,
+)
 from monitoring.benchmarker.configurations.users import BenchmarkUserName
 from monitoring.monitorlib.fetch import QueryType
 
@@ -189,6 +192,9 @@ class UserRampLoad(UserBasedLoad):
 
     random_seed: Optional[int]
     """Seed to use to randomly generate seeds for each user."""
+
+    resource_sampling: Optional[ResourceSamplingSpecification]
+    """Container resources to sample before, during, and after this ramp."""
 
 
 class SearchCompletionCriteria(ImplicitDict):

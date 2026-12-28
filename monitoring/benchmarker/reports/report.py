@@ -116,8 +116,8 @@ class ResourceSample(ImplicitDict):
     operations: int
     """Number of successful operations when this sample was taken."""
 
-    stored: int
-    """Number of entities stored in the system under test when this sample was taken."""
+    stored: Optional[int]
+    """Number of entities stored in the system under test, when tracked by the load."""
 
     at_rest: bool
     """True if no operation was in progress when this sample was taken."""
